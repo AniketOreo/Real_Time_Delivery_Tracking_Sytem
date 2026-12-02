@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Link } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import ProtectedRoute from './components/ProtectedRoute';
 
@@ -55,7 +55,14 @@ export default function App() {
           <ProtectedRoute roles={['admin']}><Reports /></ProtectedRoute>
         } />
 
-        <Route path="*" element={<div className="container">Page not found.</div>} />
+        <Route path="*" element={
+          <div className="page"><div className="panel empty">
+            <div className="eyebrow" style={{ marginBottom: 8 }}>404</div>
+            <h3>This page took a wrong turn</h3>
+            <p>The address you followed doesn't exist.</p>
+            <Link to="/" className="btn">Back to home</Link>
+          </div></div>
+        } />
       </Routes>
       
       <AIChatBot />

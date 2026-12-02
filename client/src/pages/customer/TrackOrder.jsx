@@ -1,9 +1,15 @@
 import { useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import api from '../../api/axios';
 import { useSocket } from '../../context/SocketContext';
-import StatusBadge from '../../components/StatusBadge';
+import StatusBadge, { statusLabel } from '../../components/StatusBadge';
 import MapView from '../../components/MapView';
+import Icon from '../../components/Icon';
+import { RouteLine } from '../../components/OrderCard';
+import { MAP_COLORS } from '../../utils/mapStyles';
+
+const FLOW = ['ready_to_ship', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'];
+const norm = (s) => String(s).replace(/\s+/g, '_');
 
 export default function TrackOrder() {
   const { id } = useParams();
@@ -44,47 +50,142 @@ export default function TrackOrder() {
     };
   }, [socket, id]);
 
-  if (error) return <div className="container error-text">{error}</div>;
-  if (!order) return <div className="container muted">Loading…</div>;
+  if (error) {
+    return (
+      <div className="page">
+        <div className="panel empty">
+          <div className="empty-icon"><Icon name="alert" /></div>
+          <h3>Couldn't load this order</h3>
+          <p>{error}</p>
+          <Link to="/" className="btn">Go back</Link>
+        </div>
+      </div>
+    );
+  }
+  if (!order) {
+    return (
+      <div className="page">
+        <div className="skeleton" style={{ height: 30, width: 260, marginBottom: 24 }} />
+        <div className="split"><div className="skeleton" style={{ height: 440 }} /><div className="skeleton" style={{ height: 440 }} /></div>
+      </div>
+    );
+  }
 
   const mapCenter = liveLocation || order.pickupLocation;
   const markers = [
-    { id: 'pickup', ...order.pickupLocation, label: 'P', title: 'Pickup' },
-    { id: 'dropoff', ...order.dropoffLocation, label: 'D', title: 'Dropoff' }
+    { id: 'pickup', ...order.pickupLocation, title: 'Pickup' },
+    { id: 'dropoff', ...order.dropoffLocation, title: 'Drop-off' }
   ];
-  if (liveLocation) markers.push({ id: 'agent', lat: liveLocation.lat, lng: liveLocation.lng, label: 'A', title: 'Agent location' });
+  if (liveLocation) markers.push({ id: 'agent', lat: liveLocation.lat, lng: liveLocation.lng, title: 'Agent location' });
+
+  const step = FLOW.indexOf(norm(order.status));
+  const history = order.statusHistory.slice().reverse();
 
   return (
-    <div className="container">
-      <div className="row" style={{ alignItems: 'center' }}>
-        <h2>{order.orderNumber}</h2>
-        <StatusBadge status={order.status} />
-      </div>
-      <p className="muted" style={{ marginBottom: '4px' }}>{order.pickupAddress} → {order.dropoffAddress}</p>
-      
-      {order.estimatedDeliveryDate && (
-        <p style={{ margin: '0 0 16px 0', fontSize: '0.95rem' }}>
-          <strong>Estimated Delivery: </strong> 
-          {new Date(order.estimatedDeliveryDate).toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-        </p>
-      )}
-
-      <MapView center={mapCenter} markers={markers} />
-
-      <div className="card" style={{ marginTop: 16 }}>
-        <strong>Status timeline</strong>
-        {order.statusHistory.slice().reverse().map((h, i) => (
-          <div key={i} className="muted" style={{ padding: '4px 0' }}>
-            {new Date(h.timestamp).toLocaleString()} — <StatusBadge status={h.status} /> {h.note ? `(${h.note})` : ''}
-          </div>
-        ))}
-      </div>
-
-      {order.assignedAgent && (
-        <div className="card">
-          <strong>Delivery agent:</strong> {order.assignedAgent.name} {order.assignedAgent.phone && `· ${order.assignedAgent.phone}`}
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">Tracking</div>
+          <h1 className="mono" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {order.orderNumber} <StatusBadge status={order.status} />
+          </h1>
+          {order.estimatedDeliveryDate && (
+            <p>
+              Estimated delivery{' '}
+              <strong style={{ color: 'var(--ink)' }}>
+                {new Date(order.estimatedDeliveryDate).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })}
+              </strong>
+            </p>
+          )}
         </div>
-      )}
+      </div>
+
+      <div className="split">
+        <div className="stack">
+          <MapView
+            center={mapCenter}
+            markers={markers}
+            height={440}
+            overlay={liveLocation ? <span className="live">Live</span> : <span className="muted">Waiting for agent location</span>}
+          />
+          <div className="legend">
+            <span><i style={{ background: MAP_COLORS.pickup }} /> Pickup</span>
+            <span><i style={{ background: MAP_COLORS.dropoff }} /> Drop-off</span>
+            <span><i style={{ background: MAP_COLORS.agent }} /> Agent</span>
+          </div>
+        </div>
+
+        <div className="stack">
+          {step >= 0 && (
+            <div className="panel">
+              <div className="panel-body">
+                <div className="progress">
+                  {FLOW.map((s, i) => <span key={s} className={i <= step ? 'on' : ''} />)}
+                </div>
+                <div className="progress-labels" style={{ marginTop: 6 }}>
+                  <span>Ready</span><span>Picked</span><span>Transit</span><span>Out</span><span>Done</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {order.otp && norm(order.status) !== 'delivered' && (
+            <div className="panel" style={{ background: 'var(--accent-soft)', borderColor: '#F5CDB8' }}>
+              <div className="panel-body" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div>
+                  <div style={{ fontWeight: 500 }}>Delivery code</div>
+                  <div className="soft" style={{ fontSize: 13 }}>Share with your agent at handoff</div>
+                </div>
+                <div className="mono" style={{ fontSize: 26, fontWeight: 500, letterSpacing: '.3em', color: 'var(--accent-strong)' }}>{order.otp}</div>
+              </div>
+            </div>
+          )}
+
+          <div className="panel">
+            <div className="panel-head"><h3>Route</h3></div>
+            <div className="panel-body">
+              <RouteLine from={order.pickupAddress} to={order.dropoffAddress} wrap labels />
+            </div>
+          </div>
+
+          {order.assignedAgent && (
+            <div className="panel">
+              <div className="panel-body" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <span className="avatar" style={{ width: 36, height: 36, fontSize: 13 }}>
+                  {order.assignedAgent.name?.[0]?.toUpperCase()}
+                </span>
+                <div style={{ flex: 1 }}>
+                  <div className="muted" style={{ fontSize: 12 }}>Your delivery agent</div>
+                  <div style={{ fontWeight: 500 }}>{order.assignedAgent.name}</div>
+                </div>
+                {order.assignedAgent.phone && (
+                  <a href={`tel:${order.assignedAgent.phone}`} className="btn btn-sm"><Icon name="phone" /> Call</a>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="panel">
+            <div className="panel-head"><h3>Activity</h3></div>
+            <div className="panel-body">
+              <ol className="timeline">
+                {history.map((h, i) => (
+                  <li key={i}>
+                    <span className="dot" />
+                    <div>
+                      <div className="t-title">{statusLabel(h.status)}</div>
+                      <div className="t-meta">
+                        {new Date(h.timestamp).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </div>
+                      {h.note && <div className="t-note">{h.note}</div>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

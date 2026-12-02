@@ -1,6 +1,35 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './NotificationBell';
+import Icon from './Icon';
+
+const LINKS = {
+  customer: [
+    { to: '/customer/history', label: 'My orders', icon: 'list' },
+    { to: '/customer/place-order', label: 'New order', icon: 'plus' },
+  ],
+  agent: [
+    { to: '/agent', label: 'Deliveries', icon: 'truck' },
+  ],
+  admin: [
+    { to: '/admin/orders', label: 'Orders', icon: 'package' },
+    { to: '/admin/monitor', label: 'Live monitor', icon: 'radar' },
+    { to: '/admin/users', label: 'Users', icon: 'users' },
+    { to: '/admin/reports', label: 'Reports', icon: 'chart' },
+  ],
+};
+
+export function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 18 18" fill="none">
+        <path d="M3 13.5c3 0 3-9 6-9s3 6 6 6" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" strokeDasharray="2.4 2.4" />
+        <circle cx="3" cy="13.5" r="1.6" fill="#fff" />
+        <circle cx="15" cy="10.5" r="2.2" fill="#E8541E" />
+      </svg>
+    </span>
+  );
+}
 
 export default function Navbar() {
   const { user, logout } = useAuth();
@@ -11,45 +40,48 @@ export default function Navbar() {
     navigate('/login');
   }
 
+  const links = user ? LINKS[user.role] || [] : [];
+  const initials = user?.name?.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
+
   return (
-    <div className="navbar">
-      <Link to="/" className="brand">
-        <svg className="brand-mark" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <path className="brand-path" d="M2 15C6 15 6 5 10 5C13 5 13 12 17 12" stroke="var(--route)" strokeWidth="1.6" strokeLinecap="round" />
-          <circle className="brand-dot" cx="17" cy="12" r="2.4" fill="var(--route)" />
-        </svg>
-        <span>Ship<span className="brand-nest">Nest</span></span>
-      </Link>
-      <nav>
-        {!user && (
-          <>
-            <Link to="/login">Log in</Link>
-            <Link to="/register">Sign up</Link>
-          </>
-        )}
-        {user?.role === 'customer' && (
-          <>
-            <Link to="/customer/place-order">Place order</Link>
-            <Link to="/customer/history">Order history</Link>
-          </>
-        )}
-        {user?.role === 'agent' && <Link to="/agent">Assigned deliveries</Link>}
-        {user?.role === 'admin' && (
-          <>
-            <Link to="/admin/orders">Manage orders</Link>
-            <Link to="/admin/users">Manage users</Link>
-            <Link to="/admin/monitor">Live monitor</Link>
-            <Link to="/admin/reports">Reports</Link>
-          </>
-        )}
-        {user && (
-          <>
-            {user.role === 'customer' && <NotificationBell />}
-            <span className="user-chip">{user.name} · {user.role}</span>
-            <button onClick={handleLogout}>Log out</button>
-          </>
-        )}
-      </nav>
-    </div>
+    <header className="topbar">
+      <div className="topbar-inner">
+        <Link to="/" className="brand">
+          <BrandMark />
+          ShipNest
+        </Link>
+
+        <nav className="nav" aria-label="Main">
+          {links.map((l) => (
+            <NavLink key={l.to} to={l.to} end title={l.label}>
+              <Icon name={l.icon} />
+              <span className="nav-label">{l.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="topbar-right">
+          {!user && (
+            <>
+              <Link to="/login" className="btn btn-ghost">Log in</Link>
+              <Link to="/register" className="btn btn-dark">Get started</Link>
+            </>
+          )}
+          {user && (
+            <>
+              {user.role === 'customer' && <NotificationBell />}
+              <span className="user-pill" title={user.email}>
+                <span className="avatar">{initials}</span>
+                <span className="user-name">{user.name?.split(' ')[0]}</span>
+                <span className="user-role">{user.role}</span>
+              </span>
+              <button className="btn btn-ghost icon-btn" onClick={handleLogout} aria-label="Log out" title="Log out">
+                <Icon name="logout" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </header>
   );
 }

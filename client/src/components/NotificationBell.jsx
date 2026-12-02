@@ -1,32 +1,44 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../api/axios';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
+import Icon from './Icon';
+
+function timeAgo(date) {
+  const s = Math.floor((Date.now() - new Date(date).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
 
 export default function NotificationBell() {
   const { user } = useAuth();
   const socket = useSocket();
   const [notifications, setNotifications] = useState([]);
   const [isOpen, setIsOpen] = useState(false);
+  const ref = useRef(null);
 
   useEffect(() => {
-    if (user?.role === 'customer') {
-      loadNotifications();
-    }
+    if (user?.role === 'customer') loadNotifications();
   }, [user]);
 
   useEffect(() => {
     if (!socket || user?.role !== 'customer') return;
-    
-    // The user should be joined to a room `user:userId` on the backend when they connect.
-    // Assuming backend emits 'notification:new'
-    const handleNew = (notification) => {
-      setNotifications(prev => [notification, ...prev]);
-    };
-    
+    const handleNew = (notification) => setNotifications(prev => [notification, ...prev]);
     socket.on('notification:new', handleNew);
     return () => socket.off('notification:new', handleNew);
   }, [socket, user]);
+
+  // Close on outside click / Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) setIsOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setIsOpen(false); };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [isOpen]);
 
   async function loadNotifications() {
     try {
@@ -40,9 +52,7 @@ export default function NotificationBell() {
   async function markAsRead(id) {
     try {
       await api.patch(`/notifications/${id}/read`);
-      setNotifications(prev => 
-        prev.map(n => n._id === id ? { ...n, read: true } : n)
-      );
+      setNotifications(prev => prev.map(n => n._id === id ? { ...n, read: true } : n));
     } catch (err) {
       console.error('Failed to mark read', err);
     }
@@ -53,50 +63,38 @@ export default function NotificationBell() {
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
-    <div style={{ position: 'relative', display: 'inline-block', marginRight: '20px' }}>
-      <button 
-        style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: '1.2rem', padding: '5px' }}
+    <div className="menu-anchor" ref={ref}>
+      <button
+        className="btn btn-ghost icon-btn"
         onClick={() => setIsOpen(!isOpen)}
+        aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`}
+        aria-expanded={isOpen}
       >
-        🔔
-        {unreadCount > 0 && (
-          <span style={{
-            position: 'absolute', top: 0, right: 0,
-            background: 'red', color: 'white', borderRadius: '50%',
-            padding: '2px 6px', fontSize: '0.7rem'
-          }}>
-            {unreadCount}
-          </span>
-        )}
+        <Icon name="bell" />
+        {unreadCount > 0 && <span className="dot-count">{unreadCount > 9 ? '9+' : unreadCount}</span>}
       </button>
 
       {isOpen && (
-        <div style={{
-          position: 'absolute', top: '40px', right: 0,
-          width: '300px', background: 'white', border: '1px solid #ccc',
-          borderRadius: '8px', boxShadow: '0 4px 8px rgba(0,0,0,0.1)',
-          maxHeight: '400px', overflowY: 'auto', zIndex: 1000
-        }}>
-          <h4 style={{ margin: 0, padding: '12px', borderBottom: '1px solid #eee' }}>Notifications</h4>
+        <div className="menu" role="dialog" aria-label="Notifications">
+          <div className="menu-head">
+            <h3 style={{ fontSize: 14 }}>Notifications</h3>
+            {unreadCount > 0 && <span className="muted" style={{ fontSize: 12 }}>{unreadCount} unread</span>}
+          </div>
           {notifications.length === 0 ? (
-            <div style={{ padding: '20px', textAlign: 'center', color: '#888' }}>No notifications</div>
+            <div className="empty" style={{ padding: '32px 16px' }}>
+              <div className="empty-icon"><Icon name="inbox" /></div>
+              You're all caught up.
+            </div>
           ) : (
             notifications.map(n => (
-              <div 
-                key={n._id} 
+              <button
+                key={n._id}
+                className={`menu-item${n.read ? '' : ' unread'}`}
                 onClick={() => { if (!n.read) markAsRead(n._id); }}
-                style={{
-                  padding: '12px', 
-                  borderBottom: '1px solid #eee',
-                  background: n.read ? '#fff' : '#f0f8ff',
-                  cursor: n.read ? 'default' : 'pointer'
-                }}
               >
-                <div style={{ fontSize: '0.9rem' }}>{n.message}</div>
-                <div style={{ fontSize: '0.75rem', color: '#888', marginTop: '4px' }}>
-                  {new Date(n.createdAt).toLocaleString()}
-                </div>
-              </div>
+                <div>{n.message}</div>
+                <div className="time">{timeAgo(n.createdAt)}</div>
+              </button>
             ))
           )}
         </div>

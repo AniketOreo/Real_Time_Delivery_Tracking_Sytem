@@ -1,24 +1,58 @@
 import { useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { GoogleMap, Marker, useJsApiLoader } from '@react-google-maps/api';
+import { GoogleMap, MarkerF, useJsApiLoader } from '@react-google-maps/api';
 import api from '../../api/axios';
+import Icon from '../../components/Icon';
+import { MapPlaceholder } from '../../components/MapView';
+import { paperMapStyle, MAP_COLORS, markerIcon } from '../../utils/mapStyles';
 
-import { nightModeStyle } from '../../utils/mapStyles';
+const MAP_HEIGHT = 520;
+const defaultCenter = { lat: 28.6139, lng: 77.2090 }; // New Delhi
 
-const mapContainerStyle = { width: '100%', height: '400px', borderRadius: '16px' };
-// Default center (e.g. some central location if no pins are set, let's use a generic one or India's center since they mentioned Delhivery)
-const defaultCenter = { lat: 28.6139, lng: 77.2090 }; 
-
-const glassmorphicStyle = {
-  padding: '8px',
-  background: 'rgba(255, 255, 255, 0.1)',
-  backdropFilter: 'blur(12px)',
-  WebkitBackdropFilter: 'blur(12px)',
-  border: '1px solid rgba(255, 255, 255, 0.2)',
-  borderRadius: '24px',
-  boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.3)',
-  overflow: 'hidden'
-};
+function StopFields({ kind, form, setForm, onBlur, active, onActivate }) {
+  const isPickup = kind === 'pickup';
+  const prefix = isPickup ? 'pickup' : 'dropoff';
+  const hasCoords = form[`${prefix}Lat`] !== '' && form[`${prefix}Lng`] !== '';
+  return (
+    <div
+      className="panel"
+      style={{ borderColor: active ? 'var(--accent)' : undefined, boxShadow: active ? '0 0 0 3px var(--ring)' : undefined }}
+      onFocusCapture={onActivate}
+    >
+      <div className="panel-head" style={{ padding: '12px 16px' }}>
+        <h3 style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ width: 10, height: 10, borderRadius: '50%', background: isPickup ? MAP_COLORS.pickup : MAP_COLORS.dropoff }} />
+          {isPickup ? 'Pickup' : 'Drop-off'}
+        </h3>
+        {hasCoords
+          ? <span className="badge delivered">Pinned</span>
+          : <span className="badge neutral plain">Not pinned</span>}
+      </div>
+      <div className="panel-body" style={{ padding: 16 }}>
+        <div className="field">
+          <label htmlFor={`${prefix}Address`}>Address</label>
+          <input id={`${prefix}Address`} required value={form[`${prefix}Address`]}
+            onChange={(e) => setForm({ ...form, [`${prefix}Address`]: e.target.value })}
+            onBlur={() => onBlur(kind)}
+            placeholder="Street, area, city"
+          />
+        </div>
+        <div className="grid-2">
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor={`${prefix}Lat`}>Latitude</label>
+            <input id={`${prefix}Lat`} type="number" step="any" required value={form[`${prefix}Lat`]}
+              onChange={(e) => setForm({ ...form, [`${prefix}Lat`]: e.target.value })} />
+          </div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label htmlFor={`${prefix}Lng`}>Longitude</label>
+            <input id={`${prefix}Lng`} type="number" step="any" required value={form[`${prefix}Lng`]}
+              onChange={(e) => setForm({ ...form, [`${prefix}Lng`]: e.target.value })} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function PlaceOrder() {
   const navigate = useNavigate();
@@ -58,6 +92,7 @@ export default function PlaceOrder() {
     const lng = e.latLng.lng();
     if (activePin === 'pickup') {
       setForm(prev => ({ ...prev, pickupLat: lat.toFixed(6), pickupLng: lng.toFixed(6) }));
+      setActivePin('dropoff');
     } else {
       setForm(prev => ({ ...prev, dropoffLat: lat.toFixed(6), dropoffLng: lng.toFixed(6) }));
     }
@@ -87,122 +122,78 @@ export default function PlaceOrder() {
   const pLng = parseFloat(form.pickupLng);
   const dLat = parseFloat(form.dropoffLat);
   const dLng = parseFloat(form.dropoffLng);
-
   const hasPickup = !isNaN(pLat) && !isNaN(pLng);
   const hasDropoff = !isNaN(dLat) && !isNaN(dLng);
-
   const currentCenter = hasPickup ? { lat: pLat, lng: pLng } : defaultCenter;
 
   return (
-    <div className="container" style={{ maxWidth: 800 }}>
-      <h2>Place an order</h2>
-      <p className="muted">
-        Enter the address manually, or click on the map below to pinpoint the exact coordinates.
-      </p>
+    <div className="page">
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">New shipment</div>
+          <h1>Place an order</h1>
+          <p>Type an address and we'll pin it, or choose a stop and click on the map.</p>
+        </div>
+      </div>
 
-      <div className="row" style={{ alignItems: 'flex-start', gap: '24px' }}>
-        
-        {/* Left Side: Map */}
-        <div style={{ flex: 1, minWidth: '300px' }}>
-          <div className="row" style={{ gap: '10px' }}>
-            <button 
-              type="button"
-              className={activePin === 'pickup' ? 'primary' : ''} 
-              onClick={() => setActivePin('pickup')}
-            >
-              📍 Set Pickup Pin
-            </button>
-            <button 
-              type="button"
-              className={activePin === 'dropoff' ? 'primary' : ''} 
-              onClick={() => setActivePin('dropoff')}
-            >
-              🎯 Set Dropoff Pin
-            </button>
-          </div>
-
+      <form onSubmit={handleSubmit} className="split">
+        {/* Map */}
+        <div>
           {!import.meta.env.VITE_GOOGLE_MAPS_API_KEY ? (
-            <div className="card muted" style={{ marginTop: 16 }}>
-              Add VITE_GOOGLE_MAPS_API_KEY to client/.env to enable the map picker.
-            </div>
+            <MapPlaceholder height={MAP_HEIGHT}>
+              Add <code>VITE_GOOGLE_MAPS_API_KEY</code> to <code>client/.env</code> to enable the map picker.
+            </MapPlaceholder>
           ) : !isLoaded ? (
-            <div className="card muted" style={{ marginTop: 16 }}>Loading map…</div>
+            <div className="map-frame skeleton" style={{ height: MAP_HEIGHT }} />
           ) : (
-            <div style={{ ...glassmorphicStyle, marginTop: '16px', marginBottom: '16px' }}>
-              <GoogleMap 
-                mapContainerStyle={mapContainerStyle} 
-                center={currentCenter} 
-                zoom={10}
+            <div className="map-frame" style={{ cursor: 'crosshair' }}>
+              <div className="map-overlay">
+                <div className="segmented" style={{ background: 'transparent', padding: 0 }}>
+                  <button type="button" aria-pressed={activePin === 'pickup'} onClick={() => setActivePin('pickup')}>
+                    <Icon name="pin" /> Pickup
+                  </button>
+                  <button type="button" aria-pressed={activePin === 'dropoff'} onClick={() => setActivePin('dropoff')}>
+                    <Icon name="flag" /> Drop-off
+                  </button>
+                </div>
+                <span className="muted">Click map to set</span>
+              </div>
+              <GoogleMap
+                mapContainerStyle={{ width: '100%', height: MAP_HEIGHT }}
+                center={currentCenter}
+                zoom={11}
                 onClick={handleMapClick}
-                options={{ styles: nightModeStyle, disableDefaultUI: true, zoomControl: true }}
+                options={{ styles: paperMapStyle, disableDefaultUI: true, zoomControl: true, clickableIcons: false, draggableCursor: 'crosshair' }}
               >
-                {hasPickup && <Marker position={{ lat: pLat, lng: pLng }} label="P" title="Pickup" />}
-                {hasDropoff && <Marker position={{ lat: dLat, lng: dLng }} label="D" title="Dropoff" />}
+                {hasPickup && <MarkerF position={{ lat: pLat, lng: pLng }} title="Pickup" icon={markerIcon(MAP_COLORS.pickup)} />}
+                {hasDropoff && <MarkerF position={{ lat: dLat, lng: dLng }} title="Drop-off" icon={markerIcon(MAP_COLORS.dropoff)} />}
               </GoogleMap>
             </div>
           )}
         </div>
 
-        {/* Right Side: Form */}
-        <form onSubmit={handleSubmit} className="card" style={{ flex: 1, minWidth: '300px' }}>
-          
-          <div style={{ marginBottom: 20, padding: 10, borderLeft: '4px solid #4CAF50', backgroundColor: '#f9f9f9' }}>
-            <div className="form-group">
-              <label htmlFor="pickupAddress">Pickup Address</label>
-              <input id="pickupAddress" required value={form.pickupAddress}
-                onChange={(e) => setForm({ ...form, pickupAddress: e.target.value })}
-                onBlur={() => handleAddressBlur('pickup')}
-                placeholder="Type address, map will update"
-              />
-            </div>
-            <div className="row form-group" style={{ gap: 10 }}>
-              <div style={{ flex: 1 }}>
-                <label htmlFor="pickupLat">Lat</label>
-                <input id="pickupLat" type="number" step="any" required value={form.pickupLat}
-                  onChange={(e) => setForm({ ...form, pickupLat: e.target.value })} />
-              </div>
-              <div style={{ flex: 1 }}>
-                <label htmlFor="pickupLng">Lng</label>
-                <input id="pickupLng" type="number" step="any" required value={form.pickupLng}
-                  onChange={(e) => setForm({ ...form, pickupLng: e.target.value })} />
-              </div>
-            </div>
-          </div>
+        {/* Form */}
+        <div className="stack">
+          <StopFields kind="pickup" form={form} setForm={setForm} onBlur={handleAddressBlur}
+            active={activePin === 'pickup'} onActivate={() => setActivePin('pickup')} />
+          <StopFields kind="dropoff" form={form} setForm={setForm} onBlur={handleAddressBlur}
+            active={activePin === 'dropoff'} onActivate={() => setActivePin('dropoff')} />
 
-          <div style={{ marginBottom: 20, padding: 10, borderLeft: '4px solid #f44336', backgroundColor: '#f9f9f9' }}>
-            <div className="form-group">
-              <label htmlFor="dropoffAddress">Dropoff Address</label>
-              <input id="dropoffAddress" required value={form.dropoffAddress}
-                onChange={(e) => setForm({ ...form, dropoffAddress: e.target.value })}
-                onBlur={() => handleAddressBlur('dropoff')}
-                placeholder="Type address, map will update"
-              />
-            </div>
-            <div className="row form-group" style={{ gap: 10 }}>
-              <div style={{ flex: 1 }}>
-                <label htmlFor="dropoffLat">Lat</label>
-                <input id="dropoffLat" type="number" step="any" required value={form.dropoffLat}
-                  onChange={(e) => setForm({ ...form, dropoffLat: e.target.value })} />
+          <div className="panel">
+            <div className="panel-body" style={{ padding: 16 }}>
+              <div className="field">
+                <label htmlFor="notes">Notes for the agent <span className="muted">(optional)</span></label>
+                <textarea id="notes" rows={2} value={form.notes} placeholder="Gate code, landmark, fragile items…"
+                  onChange={(e) => setForm({ ...form, notes: e.target.value })} />
               </div>
-              <div style={{ flex: 1 }}>
-                <label htmlFor="dropoffLng">Lng</label>
-                <input id="dropoffLng" type="number" step="any" required value={form.dropoffLng}
-                  onChange={(e) => setForm({ ...form, dropoffLng: e.target.value })} />
-              </div>
+              {error && <div className="error-text" role="alert" style={{ marginBottom: 12 }}>{error}</div>}
+              <button type="submit" className="btn btn-primary btn-lg btn-block" disabled={submitting}>
+                {submitting ? 'Placing order…' : <>Place order <Icon name="arrowRight" /></>}
+              </button>
             </div>
           </div>
-
-          <div className="form-group">
-            <label htmlFor="notes">Notes (optional)</label>
-            <textarea id="notes" rows={2} value={form.notes}
-              onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </div>
-          {error && <div className="error-text">{error}</div>}
-          <button type="submit" className="primary" disabled={submitting} style={{ width: '100%', marginTop: 10 }}>
-            {submitting ? 'Placing order…' : 'Place order'}
-          </button>
-        </form>
-      </div>
+        </div>
+      </form>
     </div>
   );
 }

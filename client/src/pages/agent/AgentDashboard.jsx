@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import api from '../../api/axios';
 import { useSocket } from '../../context/SocketContext';
-import StatusBadge from '../../components/StatusBadge';
+import StatusBadge, { statusLabel } from '../../components/StatusBadge';
+import Icon from '../../components/Icon';
+import { RouteLine, fmtDate } from '../../components/OrderCard';
 
+// Values must match the server's status machine (note: "picked up" has a space there).
 const AGENT_STATUSES = [
   'ready_to_ship',
   'picked up',
@@ -12,25 +15,30 @@ const AGENT_STATUSES = [
   'failed_attempt'
 ];
 
+const REASONS = ['Customer Unavailable', 'Address Incomplete', 'Refused by Customer', 'Other'];
+
 export default function AgentDashboard() {
   const socket = useSocket();
   const [activeOrders, setActiveOrders] = useState([]);
   const [historyOrders, setHistoryOrders] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('active'); // 'active' | 'history'
   const [sharingId, setSharingId] = useState(null);
   const watchIdRef = useRef(null);
 
-  // Modal states for Delivered / Failed
+  // Modal state for Delivered / Failed
   const [showModal, setShowModal] = useState(null); // { type: 'delivered'|'failed', order: {} }
   const [otpInput, setOtpInput] = useState('');
   const [failureReason, setFailureReason] = useState('Customer Unavailable');
   const [modalError, setModalError] = useState('');
-
-  const REASONS = ['Customer Unavailable', 'Address Incomplete', 'Refused by Customer', 'Other'];
+  const [confirming, setConfirming] = useState(false);
+  const [statusError, setStatusError] = useState('');
 
   function loadOrders() {
-    api.get('/orders/agent/mine').then((res) => setActiveOrders(res.data.orders));
-    api.get('/orders/agent/history').then((res) => setHistoryOrders(res.data.orders));
+    Promise.all([
+      api.get('/orders/agent/mine').then((res) => setActiveOrders(res.data.orders)),
+      api.get('/orders/agent/history').then((res) => setHistoryOrders(res.data.orders)),
+    ]).finally(() => setLoading(false));
   }
 
   useEffect(() => {
@@ -39,7 +47,15 @@ export default function AgentDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!showModal) return;
+    const onKey = (e) => { if (e.key === 'Escape') setShowModal(null); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [showModal]);
+
   async function updateStatus(order, newStatus) {
+    setStatusError('');
     if (newStatus === 'delivered') {
       setShowModal({ type: 'delivered', order });
       setOtpInput('');
@@ -57,22 +73,25 @@ export default function AgentDashboard() {
       await api.patch(`/orders/${order._id}/status`, { status: newStatus });
       loadOrders();
     } catch (err) {
-      alert(err.response?.data?.message || 'Error updating status');
+      setStatusError(`${order.orderNumber}: ${err.response?.data?.message || 'Error updating status'}`);
     }
   }
 
   async function submitModalAction() {
+    setModalError('');
+    setConfirming(true);
     try {
       if (showModal.type === 'delivered') {
         if (!navigator.geolocation) {
           setModalError('Geolocation is required for proof of delivery.');
+          setConfirming(false);
           return;
         }
         navigator.geolocation.getCurrentPosition(
           async (pos) => {
             try {
-              await api.patch(`/orders/${showModal.order._id}/status`, { 
-                status: 'delivered', 
+              await api.patch(`/orders/${showModal.order._id}/status`, {
+                status: 'delivered',
                 providedOtp: otpInput,
                 agentLat: pos.coords.latitude,
                 agentLng: pos.coords.longitude
@@ -81,29 +100,34 @@ export default function AgentDashboard() {
               loadOrders();
             } catch (err) {
               setModalError(err.response?.data?.message || 'Failed to update order');
+            } finally {
+              setConfirming(false);
             }
           },
-          (err) => {
+          () => {
             setModalError('Failed to get your GPS location. Please allow location access.');
+            setConfirming(false);
           },
           { enableHighAccuracy: true, timeout: 5000 }
         );
       } else {
-        await api.patch(`/orders/${showModal.order._id}/status`, { 
-          status: 'failed_attempt', 
-          failureReason 
+        await api.patch(`/orders/${showModal.order._id}/status`, {
+          status: 'failed_attempt',
+          failureReason
         });
         setShowModal(null);
+        setConfirming(false);
         loadOrders();
       }
     } catch (err) {
       setModalError(err.response?.data?.message || 'Failed to update order');
+      setConfirming(false);
     }
   }
 
   function startSharing(orderId) {
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported on this device.');
+      setStatusError('Geolocation is not supported on this device.');
       return;
     }
     stopSharing();
@@ -129,130 +153,146 @@ export default function AgentDashboard() {
     setSharingId(null);
   }
 
-  const renderOrderCard = (o, isActive) => (
-    <div key={o._id} className="card" style={{ marginBottom: 16 }}>
-      <div className="row" style={{ alignItems: 'flex-start' }}>
-        <div style={{ flex: 1 }}>
-          <strong style={{ fontSize: '1.2rem' }}>{o.orderNumber}</strong>
-          <div className="muted" style={{ margin: '8px 0' }}>
-            <div><strong>Pick:</strong> {o.pickupAddress}</div>
-            <div><strong>Drop:</strong> {o.dropoffAddress}</div>
-          </div>
-          <div className="muted">
-            Customer: {o.customer?.name} 
-          </div>
+  const renderJob = (o, isActive) => (
+    <article key={o._id} className="job">
+      <div className="job-head">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="mono" style={{ fontWeight: 500 }}>{o.orderNumber}</span>
+          {sharingId === o._id && <span className="live">Sharing GPS</span>}
         </div>
-        <div style={{ textAlign: 'right' }}>
-          <StatusBadge status={o.status} />
-          {o.failureReason && <div style={{ color: 'red', marginTop: 4, fontSize: '0.8rem' }}>{o.failureReason}</div>}
-        </div>
+        <StatusBadge status={o.status} />
       </div>
 
-      <div className="row" style={{ marginTop: 16, gap: '8px', flexWrap: 'wrap' }}>
+      <div className="job-body">
+        <RouteLine from={o.pickupAddress} to={o.dropoffAddress} wrap labels />
+        <dl className="kv" style={{ minWidth: 160 }}>
+          <dt>Customer</dt><dd>{o.customer?.name || '—'}</dd>
+          {o.createdAt && <><dt>Created</dt><dd className="mono" style={{ fontSize: 13 }}>{fmtDate(o.createdAt)}</dd></>}
+        </dl>
+        {o.failureReason && (
+          <div className="fail" style={{ gridColumn: '1 / -1' }}>
+            <Icon name="alert" size={13} /> {o.failureReason}
+          </div>
+        )}
+      </div>
+
+      <div className="job-foot">
         {o.customer?.phone && (
-          <a href={`tel:${o.customer.phone}`} className="button" style={{ textDecoration: 'none' }}>📞 Call</a>
+          <a href={`tel:${o.customer.phone}`} className="btn btn-sm"><Icon name="phone" /> Call</a>
         )}
         {o.dropoffLocation && (
-          <a 
-            href={`https://www.google.com/maps/dir/?api=1&destination=${o.dropoffLocation.lat},${o.dropoffLocation.lng}`} 
-            target="_blank" 
-            rel="noreferrer" 
-            className="button"
-            style={{ textDecoration: 'none' }}
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${o.dropoffLocation.lat},${o.dropoffLocation.lng}`}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn-sm"
           >
-            🗺️ Navigate
+            <Icon name="navigation" /> Navigate
           </a>
         )}
-        
+
         {isActive && (
           <>
-            <select 
-              value={o.status} 
+            <span className="spacer" />
+            <select
+              className="select-sm"
+              value=""
               onChange={(e) => updateStatus(o, e.target.value)}
-              style={{ padding: '6px' }}
+              aria-label={`Update status for ${o.orderNumber}`}
             >
-              <option value={o.status} disabled>Change Status...</option>
+              <option value="" disabled>Update status…</option>
               {AGENT_STATUSES.map(s => (
-                <option key={s} value={s}>{s.replace(/_/g, ' ').toUpperCase()}</option>
+                <option key={s} value={s}>{statusLabel(s)}</option>
               ))}
             </select>
 
             {sharingId === o._id ? (
-              <button className="danger" onClick={stopSharing}>Stop GPS</button>
+              <button className="btn btn-sm btn-danger" onClick={stopSharing}><Icon name="gps" /> Stop GPS</button>
             ) : (
-              <button className="primary" onClick={() => startSharing(o._id)}>Share Live GPS</button>
+              <button className="btn btn-sm btn-primary" onClick={() => startSharing(o._id)}><Icon name="gps" /> Share live GPS</button>
             )}
           </>
         )}
       </div>
-    </div>
+    </article>
   );
 
+  const list = tab === 'active' ? activeOrders : historyOrders;
+
   return (
-    <div className="container">
-      <h2>Agent Dashboard</h2>
-      
-      <div className="row" style={{ marginBottom: 20 }}>
-        <button className={tab === 'active' ? 'primary' : ''} onClick={() => setTab('active')}>
-          Active ({activeOrders.length})
-        </button>
-        <button className={tab === 'history' ? 'primary' : ''} onClick={() => setTab('history')}>
-          History ({historyOrders.length})
-        </button>
+    <div className="page page-narrow" style={{ maxWidth: 880 }}>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">Delivery agent</div>
+          <h1>My deliveries</h1>
+          <p>Share your live location while on the road and close each drop with the customer's code.</p>
+        </div>
+        <div className="segmented" role="group" aria-label="Deliveries">
+          <button aria-pressed={tab === 'active'} onClick={() => setTab('active')}>
+            Active <span className="count">{activeOrders.length}</span>
+          </button>
+          <button aria-pressed={tab === 'history'} onClick={() => setTab('history')}>
+            History <span className="count">{historyOrders.length}</span>
+          </button>
+        </div>
       </div>
 
-      {tab === 'active' && (
-        <div>
-          {activeOrders.length === 0 && <p className="muted">No active deliveries.</p>}
-          {activeOrders.map(o => renderOrderCard(o, true))}
+      {statusError && <div className="error-text" role="alert" style={{ marginBottom: 16 }}>{statusError}</div>}
+
+      {loading ? (
+        <div className="stack">{[0, 1].map((i) => <div key={i} className="skeleton" style={{ height: 180 }} />)}</div>
+      ) : list.length === 0 ? (
+        <div className="panel empty">
+          <div className="empty-icon"><Icon name={tab === 'active' ? 'truck' : 'clock'} /></div>
+          <h3>{tab === 'active' ? 'No active deliveries' : 'No history yet'}</h3>
+          <p>{tab === 'active' ? 'New assignments from dispatch will show up here.' : 'Completed and failed deliveries will be listed here.'}</p>
         </div>
+      ) : (
+        <div className="stack">{list.map(o => renderJob(o, tab === 'active'))}</div>
       )}
 
-      {tab === 'history' && (
-        <div>
-          {historyOrders.length === 0 && <p className="muted">No completed or failed deliveries yet.</p>}
-          {historyOrders.map(o => renderOrderCard(o, false))}
-        </div>
-      )}
-
-      {/* Modal for Delivery/Failure confirmation */}
       {showModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, 
-          backgroundColor: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 999
-        }}>
-          <div className="card" style={{ width: 400, maxWidth: '90%' }}>
-            <h3>{showModal.type === 'delivered' ? 'Verify Delivery' : 'Report Failure'}</h3>
-            
-            {showModal.type === 'delivered' ? (
-              <div>
-                <p>Please ask the customer for their 4-digit OTP to complete the delivery.</p>
-                <input 
-                  type="text" 
-                  placeholder="Enter OTP" 
-                  value={otpInput} 
-                  onChange={e => setOtpInput(e.target.value)} 
-                  style={{ width: '100%', padding: 8, marginTop: 8 }}
-                />
-              </div>
-            ) : (
-              <div>
-                <p>Select the reason for the failed delivery attempt:</p>
-                <select 
-                  value={failureReason} 
-                  onChange={e => setFailureReason(e.target.value)}
-                  style={{ width: '100%', padding: 8, marginTop: 8 }}
-                >
-                  {REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-                </select>
-              </div>
-            )}
+        <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowModal(null); }}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <div className="modal-body">
+              <div className="eyebrow mono" style={{ marginBottom: 8 }}>{showModal.order.orderNumber}</div>
+              <h3 id="modal-title">{showModal.type === 'delivered' ? 'Confirm delivery' : 'Report failed attempt'}</h3>
 
-            {modalError && <p style={{ color: 'red', marginTop: 10 }}>{modalError}</p>}
-            
-            <div className="row" style={{ marginTop: 20, justifyContent: 'flex-end' }}>
-              <button onClick={() => setShowModal(null)} style={{ marginRight: 10 }}>Cancel</button>
-              <button className="primary" onClick={submitModalAction}>Confirm</button>
+              {showModal.type === 'delivered' ? (
+                <>
+                  <p>Ask the customer for their 4-digit delivery code. Your current location is recorded as proof of delivery.</p>
+                  <input
+                    className="otp-input"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="••••"
+                    autoFocus
+                    value={otpInput}
+                    onChange={e => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                    aria-label="Delivery code"
+                  />
+                </>
+              ) : (
+                <>
+                  <p>Why couldn't this order be delivered?</p>
+                  <select value={failureReason} onChange={e => setFailureReason(e.target.value)} aria-label="Failure reason" autoFocus>
+                    {REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+                  </select>
+                </>
+              )}
+
+              {modalError && <div className="error-text" role="alert" style={{ marginTop: 12 }}>{modalError}</div>}
+            </div>
+            <div className="modal-foot">
+              <button className="btn" onClick={() => setShowModal(null)}>Cancel</button>
+              <button
+                className={`btn ${showModal.type === 'delivered' ? 'btn-primary' : 'btn-dark'}`}
+                onClick={submitModalAction}
+                disabled={confirming}
+              >
+                {confirming ? 'Confirming…' : showModal.type === 'delivered' ? <><Icon name="check" /> Mark delivered</> : 'Submit report'}
+              </button>
             </div>
           </div>
         </div>
